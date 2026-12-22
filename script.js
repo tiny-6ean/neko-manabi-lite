@@ -1,5 +1,8 @@
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("service-worker.js");
+  navigator.serviceWorker.register("service-worker.js")
+    .catch(error => {
+      console.error("Service Worker registration failed:", error);
+    });
 }
 
 const STORAGE_KEY = "nekoStudyLite";
@@ -7,12 +10,32 @@ const FOOTPRINT_KEY = "nekoFootprintsLite";
 
 let viewArchived = false;
 
-function loadItems() { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); }
-function saveItems(items) { localStorage.setItem(STORAGE_KEY, JSON.stringify(items)); }
+function loadItems() {
+  try {
+    const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    return Array.isArray(data) ? data : [];
+  } catch (error) {
+    alert("学びデータを読み込めませんでした。バックアップを確認してください。");
+    return [];
+  }
+}
+
+function saveItems(items) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    return true;
+  } catch (error) {
+    alert("学びデータを保存できませんでした。ブラウザの保存容量を確認してください。");
+    return false;
+  }
+}
 
 function drawTree() {
   const canvas = document.getElementById("tree-canvas");
+  if (!canvas) return;
+
   const ctx = canvas.getContext("2d");
+  if (!ctx) return;
   ctx.clearRect(0,0,300,300);
 
   const items = loadItems().filter(i => !i.archived);
@@ -30,19 +53,55 @@ function drawTree() {
 }
 
 function loadFootprints() {
-  const raw = localStorage.getItem(FOOTPRINT_KEY);
-  const today = new Date().toISOString().slice(0,10);
-  if (!raw) return { date: today, count: 0 };
-  const data = JSON.parse(raw);
-  return data.date === today ? data : { date: today, count: 0 };
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+  try {
+    const raw = localStorage.getItem(FOOTPRINT_KEY);
+
+    if (!raw) return { date: today, count: 0 };
+
+    const data = JSON.parse(raw);
+
+    if (
+      !data ||
+      typeof data.date !== "string" ||
+      !Number.isInteger(data.count) ||
+      data.count < 0
+    ) {
+      return { date: today, count: 0 };
+    }
+
+    return data.date === today
+      ? data
+      : { date: today, count: 0 };
+
+  } catch (error) {
+    return { date: today, count: 0 };
+  }
 }
+
 function saveFootprints(count) {
-  const today = new Date().toISOString().slice(0,10);
-  localStorage.setItem(FOOTPRINT_KEY, JSON.stringify({ date: today, count }));
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+  try {
+    localStorage.setItem(
+      FOOTPRINT_KEY,
+      JSON.stringify({ date: today, count })
+    );
+    return true;
+  } catch (error) {
+    alert("足あとデータを保存できませんでした。");
+    return false;
+  }
 }
+
 function renderFootprints() {
   const fp = loadFootprints();
-  document.getElementById("footprints").textContent = "🐾".repeat(fp.count);
+  const element = document.getElementById("footprints");
+  if (!element) return;
+  element.textContent = "🐾".repeat(Math.min(fp.count, 1000));
 }
 
 function clearForm() {
@@ -72,9 +131,10 @@ document.getElementById("input-url").addEventListener("change", () => {
         if (data.author_name) document.getElementById("input-series").value = data.author_name;
         if (data.duration) document.getElementById("input-total").value = Math.round(data.duration / 60);
 
-        autoTags.push(...guessContentTags(data.title || ""));
-        showAutoTags(autoTags);
-      });
+                autoTags.push(...guessContentTags(data.title || ""));
+                showAutoTags(autoTags);
+              })
+              .catch(() => showAutoTags(autoTags));
 
     return;
   }
@@ -131,22 +191,46 @@ function addItem() {
   const totalRaw = document.getElementById("input-total").value.trim();
   let total;
 
-  if (totalRaw.includes(":")) {
-    const [m, s] = totalRaw.split(":").map(Number);
-    total = m + (s / 60);
-  } else {
-    total = Number(totalRaw);
+if (totalRaw.includes(":")) {
+  const parts = totalRaw.split(":");
+
+  if (
+    parts.length !== 2 ||
+    !/^\d+$/.test(parts[0]) ||
+    !/^\d+$/.test(parts[1]) ||
+    Number(parts[1]) >= 60
+  ) {
+    alert("時間は「分:秒」の形式で入力してください。");
+    return;
   }
+
+  const [m, s] = parts.map(Number);
+  total = m + (s / 60);
+} else {
+  total = Number(totalRaw);
+}
 
   const currentRaw = document.getElementById("input-current").value.trim();
   let current = 0;
 
-  if (currentRaw.includes(":")) {
-    const [m, s] = currentRaw.split(":").map(Number);
-    current = m + (s / 60);
-  } else {
-    current = Number(currentRaw || 0);
+if (currentRaw.includes(":")) {
+  const parts = currentRaw.split(":");
+
+  if (
+    parts.length !== 2 ||
+    !/^\d+$/.test(parts[0]) ||
+    !/^\d+$/.test(parts[1]) ||
+    Number(parts[1]) >= 60
+  ) {
+    alert("現在位置は「分:秒」の形式で入力してください。");
+    return;
   }
+
+  const [m, s] = parts.map(Number);
+  current = m + (s / 60);
+} else {
+  current = Number(currentRaw || 0);
+}
 
   const note = document.getElementById("input-note").value.trim();
 
@@ -154,10 +238,21 @@ function addItem() {
     alert("URLかタイトルのどちらかは必要です");
     return;
   }
-  if (!total) {
-    alert("総量を入れておくと進捗が分かりやすくなります");
-    return;
-  }
+
+if (url && safeURL(url) === "#") {
+  alert("URLは https:// または http:// から始まる形式で入力してください。");
+  return;
+}
+
+if (!Number.isFinite(total) || total <= 0) {
+  alert("総量は0より大きい数値で入力してください。");
+  return;
+}
+
+if (!Number.isFinite(current) || current < 0 || current > total) {
+  alert("現在位置は0以上、総量以下で入力してください。");
+  return;
+}
 
   const autoHint = document.getElementById("auto-tag-hint").textContent.replace("自動タグ候補: ","");
   const autoTags = autoHint ? autoHint.split(",").map(t=>t.trim()).filter(Boolean) : [];
@@ -181,10 +276,14 @@ function addItem() {
     updatedAt: now
   });
 
-  saveItems(items);
+if (!saveItems(items)) {
+  return;
+}
 
-  const fp = loadFootprints();
-  saveFootprints(fp.count + 1);
+const fp = loadFootprints();
+if (!saveFootprints(fp.count + 1)) {
+  return;
+}
 
   clearForm();
   renderList();
@@ -195,29 +294,53 @@ function addItem() {
 function updateProgress(id) {
   const items = loadItems();
   const item = items.find(i => i.id === id);
-
-  const raw = document.getElementById(`edit-${id}`).value.trim();
+  if (!item) return;
+  const input = document.getElementById(`edit-${id}`);
+  if (!input) return;
+  const raw = input.value.trim();
   let current;
 
   if (raw.includes(":")) {
-    const [m, s] = raw.split(":").map(Number);
+    const parts = raw.split(":");
+
+    if (
+      parts.length !== 2 ||
+      !/^\d+$/.test(parts[0]) ||
+      !/^\d+$/.test(parts[1]) ||
+      Number(parts[1]) >= 60
+    ) {
+      alert("現在位置は「分:秒」の形式で入力してください。");
+      return;
+    }
+
+    const [m, s] = parts.map(Number);
     current = m + (s / 60);
   } else {
     current = Number(raw || 0);
   }
 
+  if (!Number.isFinite(current) || current < 0 || current > item.total) {
+    alert("現在位置は0以上、総量以下で入力してください。");
+    return;
+  }
+
   item.current = current;
   item.updatedAt = new Date().toISOString();
 
-  saveItems(items);
+  if (!saveItems(items)) return;
   renderList();
 }
 
 function resetProgress(id) {
   const items = loadItems();
   const item = items.find(i => i.id === id);
+
+  if (!item) return;
+
   item.current = 0;
-  saveItems(items);
+  item.updatedAt = new Date().toISOString();
+
+  if (!saveItems(items)) return;
   renderList();
 }
 
@@ -230,8 +353,14 @@ function confirmDelete(id) {
 function archiveItem(id) {
   const items = loadItems();
   const item = items.find(i => i.id === id);
+
+  if (!item) return;
+
   item.archived = true;
-  saveItems(items);
+  item.updatedAt = new Date().toISOString();
+
+  if (!saveItems(items)) return;
+
   renderList();
   drawTree();
   renderFootprints();
@@ -240,9 +369,16 @@ function archiveItem(id) {
 function restoreItem(id) {
   const items = loadItems();
   const item = items.find(i => i.id === id);
+
+  if (!item) return;
+
   item.archived = false;
-  saveItems(items);
+  item.updatedAt = new Date().toISOString();
+
+  if (!saveItems(items)) return;
+
   renderList();
+  drawTree();
 }
 
 function switchToActive() {
@@ -274,8 +410,8 @@ function renderList() {
 
   list.innerHTML = "";
 
-  const keyword = search.value.trim().toLowerCase();
-  const sortType = sort.value;
+  const keyword = document.getElementById("search").value.trim().toLowerCase();
+  const sortType = document.getElementById("sort").value;
 
   let filtered = items
     .filter(i => viewArchived ? i.archived : !i.archived)
@@ -303,13 +439,13 @@ function renderList() {
       <button class="delete-btn" onclick="confirmDelete(${item.id})">×</button>
 
       <div class="item-title">
-        <a href="${item.url}" target="_blank">${item.title || "(タイトル未入力)"}</a>
+        <a href="${escapeHTML(safeURL(item.url))}" target="_blank" rel="noopener noreferrer">${escapeHTML(item.title || "(タイトル未入力)")}</a>
       </div>
 
-      ${item.series ? `<div>${item.series}</div>` : ""}
+      ${item.series ? `<div>${escapeHTML(item.series)}</div>` : ""}
 
       <div class="tags-row">
-        ${(item.tags || []).map(t=>`<span class="tag">${t}</span>`).join("")}
+        ${(item.tags || []).map(t=>`<span class="tag">${escapeHTML(t)}</span>`).join("")}
       </div>
 
       <div class="progress-row">
@@ -341,17 +477,14 @@ function renderList() {
 
 function toggleFavorite(id) {
   const items = loadItems();
-  const item = items.find(i=>i.id===id);
-  item.favorite = !item.favorite;
-  saveItems(items);
-  renderList();
-}
+  const item = items.find(i => i.id === id);
 
-function toggleDone(id) {
-  const items = loadItems();
-  const item = items.find(i=>i.id===id);
-  item.done = !item.done;
-  saveItems(items);
+  if (!item) return;
+
+  item.favorite = !item.favorite;
+  item.updatedAt = new Date().toISOString();
+
+  if (!saveItems(items)) return;
   renderList();
 }
 
@@ -360,21 +493,22 @@ function editItem(id) {
   const item = items.find(i => i.id === id);
 
   const card = document.getElementById(`item-${id}`);
+    if (!item || !card) return;
 
   card.innerHTML = `
     <div class="edit-row">
       <label>タイトル</label>
-      <input id="edit-title-${id}" value="${item.title}" class="edit-input">
+      <input id="edit-title-${id}" value="${escapeHTML(item.title)}" class="edit-input">
     </div>
 
     <div class="edit-row">
       <label>シリーズ</label>
-      <input id="edit-series-${id}" value="${item.series || ""}" class="edit-input">
+      <input id="edit-series-${id}" value="${escapeHTML(item.series || "")}" class="edit-input">
     </div>
 
     <div class="edit-row">
       <label>URL</label>
-      <input id="edit-url-${id}" value="${item.url || ""}" class="edit-input">
+      <input id="edit-url-${id}" value="${escapeHTML(item.url || "")}" class="edit-input">
     </div>
 
     <div class="edit-row">
@@ -384,12 +518,12 @@ function editItem(id) {
 
     <div class="edit-row">
       <label>タグ（カンマ区切り）</label>
-      <input id="edit-tags-${id}" value="${(item.tags || []).join(", ")}" class="edit-input">
+      <input id="edit-tags-${id}" value="${escapeHTML((item.tags || []).join(", "))}" class="edit-input">
     </div>
 
     <div class="edit-row">
       <label>メモ</label>
-      <textarea id="edit-note-${id}" class="edit-textarea">${item.note || ""}</textarea>
+      <textarea id="edit-note-${id}" class="edit-textarea">${escapeHTML(item.note || "")}</textarea>
     </div>
 
     <div class="edit-btn-row">
@@ -408,24 +542,60 @@ function saveEdit(id) {
   const items = loadItems();
   const item = items.find(i => i.id === id);
 
-  item.title = document.getElementById(`edit-title-${id}`).value.trim();
-  item.series = document.getElementById(`edit-series-${id}`).value.trim();
-  item.url = document.getElementById(`edit-url-${id}`).value.trim();
+  if (!item) return;
 
   const totalRaw = document.getElementById(`edit-total-${id}`).value.trim();
+  let total;
+
   if (totalRaw.includes(":")) {
-    const [m, s] = totalRaw.split(":").map(Number);
-    item.total = m + (s / 60);
+    const parts = totalRaw.split(":");
+
+    if (
+      parts.length !== 2 ||
+      !/^\d+$/.test(parts[0]) ||
+      !/^\d+$/.test(parts[1]) ||
+      Number(parts[1]) >= 60
+    ) {
+      alert("総量は「分:秒」の形式で入力してください。");
+      return;
+    }
+
+    const [m, s] = parts.map(Number);
+    total = m + (s / 60);
   } else {
-    item.total = Number(totalRaw);
+    total = Number(totalRaw);
   }
 
+  if (!Number.isFinite(total) || total <= 0) {
+    alert("総量は0より大きい数値で入力してください。");
+    return;
+  }
+
+  if (item.current > total) {
+    alert("総量は現在位置以上の値にしてください。");
+    return;
+  }
+
+  item.title = document.getElementById(`edit-title-${id}`).value.trim();
+  item.series = document.getElementById(`edit-series-${id}`).value.trim();
+  const url = document.getElementById(`edit-url-${id}`).value.trim();
+
+if (url && safeURL(url) === "#") {
+  alert("URLは https:// または http:// から始まる形式で入力してください。");
+  return;
+}
+
+item.url = url;
+
+  item.total = total;
+
   const tagsRaw = document.getElementById(`edit-tags-${id}`).value.trim();
-  item.tags = tagsRaw ? tagsRaw.split(",").map(t => t.trim()) : [];
+  item.tags = tagsRaw ? tagsRaw.split(",").map(t => t.trim()).filter(Boolean) : [];
 
   item.note = document.getElementById(`edit-note-${id}`).value.trim();
+  item.updatedAt = new Date().toISOString();
 
-  saveItems(items);
+  if (!saveItems(items)) return;
   renderList();
 }
 
@@ -450,28 +620,139 @@ function saveBackup() {
 }
 
 function loadBackup(file) {
+  if (!file) return;
+
   const reader = new FileReader();
 
   reader.onload = function(event) {
     try {
       const data = JSON.parse(event.target.result);
 
-      for (const key in data) {
-        localStorage.setItem(key, data[key]);
+      if (
+        !data ||
+        typeof data !== "object" ||
+        Array.isArray(data) ||
+        typeof data[STORAGE_KEY] !== "string"
+      ) {
+        throw new Error("Invalid backup");
       }
 
-      alert("バックアップを復元しました！");
+      const items = JSON.parse(data[STORAGE_KEY]);
+
+      if (!Array.isArray(items)) {
+        throw new Error("Invalid items");
+      }
+
+      for (const item of items) {
+        if (
+          !item ||
+          typeof item !== "object" ||
+          Array.isArray(item) ||
+          !Number.isFinite(item.id) ||
+          typeof item.url !== "string" ||
+          typeof item.title !== "string" ||
+          typeof item.series !== "string" ||
+          !Array.isArray(item.tags) ||
+          !item.tags.every(tag => typeof tag === "string") ||
+          !Number.isFinite(item.total) ||
+          item.total <= 0 ||
+          !Number.isFinite(item.current) ||
+          item.current < 0 ||
+          item.current > item.total ||
+          typeof item.note !== "string" ||
+          typeof item.favorite !== "boolean" ||
+          typeof item.done !== "boolean" ||
+          typeof item.archived !== "boolean" ||
+          typeof item.createdAt !== "string" ||
+          typeof item.updatedAt !== "string"
+        ) {
+          throw new Error("Invalid item data");
+        }
+      }
+
+      // 足あとデータを検証
+      let footprints = null;
+
+      if (data[FOOTPRINT_KEY] !== undefined) {
+        if (typeof data[FOOTPRINT_KEY] !== "string") {
+          throw new Error("Invalid footprints");
+        }
+
+        footprints = JSON.parse(data[FOOTPRINT_KEY]);
+
+        if (
+          !footprints ||
+          typeof footprints !== "object" ||
+          Array.isArray(footprints) ||
+          typeof footprints.date !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(footprints.date) ||
+          !Number.isInteger(footprints.count) ||
+          footprints.count < 0
+        ) {
+          throw new Error("Invalid footprints");
+        }
+      }
+
+      if (!confirm("現在の学びデータをバックアップの内容に置き換えますか？")) {
+        return;
+      }
+
+      localStorage.setItem(STORAGE_KEY, data[STORAGE_KEY]);
+
+      if (footprints !== null) {
+        localStorage.setItem(FOOTPRINT_KEY, data[FOOTPRINT_KEY]);
+      }
+
+      alert("バックアップを復元しました。");
       location.reload();
-    } catch (e) {
-      alert("バックアップファイルが正しくありません");
+
+    } catch (error) {
+      alert("バックアップファイルが正しくないか、読み込めませんでした。");
     }
+  };
+
+  reader.onerror = function() {
+    alert("ファイルを読み込めませんでした。");
   };
 
   reader.readAsText(file);
 }
 
-document.addEventListener("DOMContentLoaded", () => {
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
+}
+
+function safeURL(value) {
+  try {
+    const url = new URL(value);
+
+    if (url.protocol === "http:" || url.protocol === "https:") {
+      return url.href;
+    }
+  } catch (error) {}
+
+  return "#";
+}
+
+function toggleDone(id) {
+  const items = loadItems();
+  const item = items.find(i => i.id === id);
+
+  if (!item) return;
+
+  item.done = !item.done;
+  item.updatedAt = new Date().toISOString();
+
+  if (!saveItems(items)) return;
   renderList();
-  drawTree();
-  renderFootprints();
-});
+}
+
+renderList();
+drawTree();
+renderFootprints();
